@@ -65,4 +65,3 @@ def statistik_per_kategori():
             f"{int(r['jumlah_hilang'] or 0):<7} | {int(r['jumlah_temuan'] or 0):<7} | "
             f"{int(r['jumlah_selesai'] or 0):<8}"
         )
-    
