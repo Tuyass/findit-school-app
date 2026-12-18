@@ -1,15 +1,22 @@
 from mysql.connector import Error
-from db import get_connection, input_int, input_non_empty, input_pilihan
+from db import (
+    get_connection,
+    input_int,
+    input_non_empty,
+    input_pilihan,
+    insert_into_table,
+    resolve_user,
+)
 from fitur_barang import tampilkan_daftar_barang
 
 
 def ajukan_klaim_barang():
     print("\n=== AJUKAN KLAIM BARANG (FR-05 & FR-07) ===")
-    tampilkan_daftar_barang()
+    rows = tampilkan_daftar_barang()
+    if not rows:
+        return
 
     item_id = input_int("\nMasukkan item_id barang yang ingin diklaim: ")
-    pengklaim_id = input_int("Masukkan user_id pengklaim: ")
-    kode_klaim = input_non_empty("Kode Klaim (contoh KLM-003): ").upper()
 
     try:
         with get_connection() as conn:
@@ -24,27 +31,60 @@ def ajukan_klaim_barang():
                     print("Barang dengan item_id tersebut tidak ditemukan.")
                     return
 
-                if item["status"] not in ("Aktif", "Diklaim"):
+                if str(item["status"] or "").lower() not in ("aktif", "diklaim"):
                     print(f"Barang berstatus '{item['status']}' dan tidak dapat diklaim.")
                     return
 
-                print(f"\nBarang terpilih : {item['nama_barang']}")
-                print(f"Pertanyaan      : {item['pertanyaan_rahasia']}")
-                jawaban = input_non_empty("Jawaban Verifikasi Anda: ")
+            pengklaim_ident = input_non_empty("NIM/NIP atau user_id Pengklaim: ")
+            pengklaim = resolve_user(
+                conn, pengklaim_ident, allow_user_id=True, offer_register=True
+            )
+            if not pengklaim:
+                print("Pengajuan klaim dibatalkan karena user pengklaim belum terdaftar.")
+                return
 
-                cur.execute(
-                    """
-                    INSERT INTO claims (kode_klaim, item_id, pengklaim_id, jawaban_verifikasi, status_klaim)
-                    VALUES (%s, %s, %s, %s, 'Menunggu')
-                    """,
-                    (kode_klaim, item_id, pengklaim_id, jawaban),
+            with conn.cursor(dictionary=True) as cur:
+                while True:
+                    kode_klaim = input_non_empty("Kode Klaim (contoh KLM-003): ").upper()
+                    cur.execute(
+                        "SELECT claim_id FROM claims WHERE kode_klaim = %s",
+                        (kode_klaim,),
+                    )
+                    if cur.fetchone():
+                        print(f"Kode Klaim '{kode_klaim}' sudah ada. Gunakan kode lain.")
+                    else:
+                        break
+
+            print(f"\nBarang terpilih : {item['nama_barang']}")
+            print(f"Pertanyaan      : {item['pertanyaan_rahasia'] or '-'}")
+            jawaban = input_non_empty("Jawaban Verifikasi Anda: ")
+
+            try:
+                claim_id = insert_into_table(
+                    conn,
+                    "claims",
+                    {
+                        "kode_klaim": kode_klaim,
+                        "item_id": item_id,
+                        "pengklaim_id": pengklaim["user_id"],
+                        "jawaban_verifikasi": jawaban,
+                        "status_klaim": "Menunggu",
+                    },
                 )
-                cur.execute(
-                    "UPDATE items SET status = 'Diklaim' WHERE item_id = %s",
-                    (item_id,),
-                )
-            conn.commit()
-        print("Klaim berhasil diajukan. Status barang diperbarui menjadi 'Diklaim'.")
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "UPDATE items SET status = 'Diklaim' WHERE item_id = %s",
+                        (item_id,),
+                    )
+                conn.commit()
+            except Error:
+                conn.rollback()
+                raise
+
+        print(
+            f"Klaim berhasil diajukan (Claim ID: {claim_id}, Kode: {kode_klaim}) "
+            f"atas nama {pengklaim['nama_lengkap']}. Status barang diperbarui menjadi 'Diklaim'."
+        )
     except Error as e:
         print(f"Gagal mengajukan klaim: {e}")
 
@@ -56,14 +96,14 @@ def tampilkan_daftar_klaim():
             c.claim_id,
             c.kode_klaim,
             c.item_id,
-            i.nama_barang,
-            i.pertanyaan_rahasia,
-            u.nama_lengkap AS nama_pengklaim,
+            COALESCE(i.nama_barang, '-') AS nama_barang,
+            COALESCE(i.pertanyaan_rahasia, '-') AS pertanyaan_rahasia,
+            COALESCE(u.nama_lengkap, '-') AS nama_pengklaim,
             c.jawaban_verifikasi,
             c.status_klaim
         FROM claims c
-        JOIN items i ON c.item_id = i.item_id
-        JOIN users u ON c.pengklaim_id = u.user_id
+        LEFT JOIN items i ON c.item_id = i.item_id
+        LEFT JOIN users u ON c.pengklaim_id = u.user_id
         ORDER BY c.claim_id DESC
     """
     try:
@@ -81,11 +121,11 @@ def tampilkan_daftar_klaim():
 
     for r in rows:
         print(
-            f"[{r['claim_id']}] {r['kode_klaim']} | Barang: {r['nama_barang']} (Item ID: {r['item_id']}) "
-            f"| Pengklaim: {r['nama_pengklaim']} | Status: {r['status_klaim']}"
+            f"[{r['claim_id']}] {r['kode_klaim'] or '-'} | Barang: {r['nama_barang']} (Item ID: {r['item_id']}) "
+            f"| Pengklaim: {r['nama_pengklaim']} | Status: {r['status_klaim'] or '-'}"
         )
         print(f"     Pertanyaan : {r['pertanyaan_rahasia']}")
-        print(f"     Jawaban    : {r['jawaban_verifikasi']}")
+        print(f"     Jawaban    : {r['jawaban_verifikasi'] or '-'}")
     return rows
 
 
@@ -95,16 +135,17 @@ def verifikasi_klaim_petugas():
     if not rows:
         return
 
+    if not any(str(r["status_klaim"] or "").lower() == "menunggu" for r in rows):
+        print("\nTidak ada klaim berstatus 'Menunggu' yang perlu diverifikasi.")
+        return
+
     claim_id = input_int("\nMasukkan claim_id yang akan diproses: ")
-    keputusan = input_pilihan("Keputusan (1. Disetujui / 2. Ditolak): ", ["1", "2"])
-    status_klaim = "Disetujui" if keputusan == "1" else "Ditolak"
-    status_barang = "Selesai" if status_klaim == "Disetujui" else "Aktif"
 
     try:
         with get_connection() as conn:
             with conn.cursor(dictionary=True) as cur:
                 cur.execute(
-                    "SELECT claim_id, item_id FROM claims WHERE claim_id = %s",
+                    "SELECT claim_id, item_id, status_klaim FROM claims WHERE claim_id = %s",
                     (claim_id,),
                 )
                 klaim = cur.fetchone()
@@ -112,15 +153,60 @@ def verifikasi_klaim_petugas():
                     print("Data klaim dengan claim_id tersebut tidak ditemukan.")
                     return
 
-                cur.execute(
-                    "UPDATE claims SET status_klaim = %s WHERE claim_id = %s",
-                    (status_klaim, claim_id),
+                if str(klaim["status_klaim"] or "").lower() != "menunggu":
+                    print(
+                        f"Klaim ID {claim_id} sudah diproses dengan status '{klaim['status_klaim']}'."
+                    )
+                    return
+
+                keputusan = input_pilihan(
+                    "Keputusan (1. Disetujui / 2. Ditolak): ", ["1", "2"]
                 )
-                cur.execute(
-                    "UPDATE items SET status = %s WHERE item_id = %s",
-                    (status_barang, klaim["item_id"]),
-                )
-            conn.commit()
+                status_klaim = "Disetujui" if keputusan == "1" else "Ditolak"
+
+                try:
+                    cur.execute(
+                        "UPDATE claims SET status_klaim = %s WHERE claim_id = %s",
+                        (status_klaim, claim_id),
+                    )
+                    if status_klaim == "Disetujui":
+                        cur.execute(
+                            """
+                            UPDATE claims
+                            SET status_klaim = 'Ditolak'
+                            WHERE item_id = %s AND claim_id != %s AND status_klaim = 'Menunggu'
+                            """,
+                            (klaim["item_id"], claim_id),
+                        )
+                        status_barang = "Selesai"
+                    else:
+                        cur.execute(
+                            """
+                            SELECT
+                                SUM(CASE WHEN status_klaim = 'Disetujui' THEN 1 ELSE 0 END) AS disetujui,
+                                SUM(CASE WHEN status_klaim = 'Menunggu' THEN 1 ELSE 0 END) AS menunggu
+                            FROM claims
+                            WHERE item_id = %s
+                            """,
+                            (klaim["item_id"],),
+                        )
+                        rekap = cur.fetchone() or {}
+                        if int(rekap.get("disetujui") or 0) > 0:
+                            status_barang = "Selesai"
+                        elif int(rekap.get("menunggu") or 0) > 0:
+                            status_barang = "Diklaim"
+                        else:
+                            status_barang = "Aktif"
+
+                    cur.execute(
+                        "UPDATE items SET status = %s WHERE item_id = %s",
+                        (status_barang, klaim["item_id"]),
+                    )
+                    conn.commit()
+                except Error:
+                    conn.rollback()
+                    raise
+
         print(
             f"Klaim diperbarui menjadi '{status_klaim}' dan status barang menjadi '{status_barang}'."
         )
