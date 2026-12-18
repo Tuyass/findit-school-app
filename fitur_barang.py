@@ -1,5 +1,40 @@
 from mysql.connector import Error
-from db import get_connection, input_non_empty, input_pilihan
+from db import (
+    generate_next_code,
+    get_connection,
+    get_enum_options,
+    input_non_empty,
+    input_pilihan,
+    insert_into_table,
+    resolve_user,
+)
+
+DEFAULT_KATEGORI = [
+    "Elektronik",
+    "Dokumen / Kartu",
+    "Aksesoris",
+    "Perlengkapan",
+    "Lainnya",
+]
+
+
+def pilih_kategori(conn):
+    """Pilih kategori barang dari menu bernomor (mengikuti ENUM tabel jika ada)."""
+    enum_opts = get_enum_options(conn, "items", "kategori")
+    opsi = enum_opts if enum_opts else DEFAULT_KATEGORI
+
+    print("Pilih Kategori Barang:")
+    for idx, nama in enumerate(opsi, start=1):
+        print(f"  {idx}. {nama}")
+
+    valid = [str(i) for i in range(1, len(opsi) + 1)]
+    pilihan = input_pilihan(f"Pilih kategori (1-{len(opsi)}): ", valid)
+    terpilih = opsi[int(pilihan) - 1]
+
+    if not enum_opts and terpilih == "Lainnya":
+        custom = input("Masukkan nama kategori (Enter untuk 'Lainnya'): ").strip()
+        return custom if custom else "Lainnya"
+    return terpilih
 
 
 def tampilkan_daftar_barang():
@@ -13,9 +48,9 @@ def tampilkan_daftar_barang():
             i.kategori,
             i.lokasi,
             i.status,
-            u.nama_lengkap AS nama_pelapor
+            COALESCE(u.nama_lengkap, '-') AS nama_pelapor
         FROM items i
-        JOIN users u ON i.pelapor_id = u.user_id
+        LEFT JOIN users u ON i.pelapor_id = u.user_id
         ORDER BY i.item_id DESC
     """
     try:
@@ -25,11 +60,11 @@ def tampilkan_daftar_barang():
                 rows = cur.fetchall()
     except Error as e:
         print(f"Gagal memuat daftar barang: {e}")
-        return
+        return []
 
     if not rows:
         print("Belum ada data barang.")
-        return
+        return []
 
     print(
         f"{'ID':<4} | {'Tiket':<9} | {'Tipe':<6} | {'Nama Barang':<26} | "
@@ -37,57 +72,64 @@ def tampilkan_daftar_barang():
     )
     print("-" * 125)
     for r in rows:
+        kode_tiket = str(r["kode_tiket"] or "-")[:9]
+        tipe_laporan = str(r["tipe_laporan"] or "-")[:6]
+        nama_barang = str(r["nama_barang"] or "-")[:26]
+        kategori = str(r["kategori"] or "-")[:16]
+        lokasi = str(r["lokasi"] or "-")[:20]
+        status = str(r["status"] or "-")[:8]
+        nama_pelapor = str(r["nama_pelapor"] or "-")
         print(
-            f"{r['item_id']:<4} | {r['kode_tiket']:<9} | {r['tipe_laporan']:<6} | "
-            f"{r['nama_barang'][:26]:<26} | {r['kategori'][:16]:<16} | "
-            f"{r['lokasi'][:20]:<20} | {r['status']:<8} | {r['nama_pelapor']}"
+            f"{str(r['item_id']):<4} | {kode_tiket:<9} | {tipe_laporan:<6} | "
+            f"{nama_barang:<26} | {kategori:<16} | "
+            f"{lokasi:<20} | {status:<8} | {nama_pelapor}"
         )
+    return rows
 
 
 def tambah_laporan_barang():
     print("\n=== TAMBAH LAPORAN BARANG (FR-03) ===")
-    kode_tiket = input_non_empty("Kode Tiket (contoh TKT-005): ").upper()
-    nim = input_non_empty("NIM Pelapor/Penemu: ")
-    tipe_laporan = input_pilihan("Tipe Laporan (1. Hilang / 2. Temuan): ", ["1", "2"])
-    tipe_text = "Hilang" if tipe_laporan == "1" else "Temuan"
-    nama_barang = input_non_empty("Nama Barang: ")
-    kategori = input_non_empty("Kategori: ")
-    lokasi = input_non_empty("Lokasi: ")
-    pertanyaan_rahasia = input_non_empty("Pertanyaan Rahasia Verifikasi: ")
-
-    sql_user = "SELECT user_id, nama_lengkap FROM users WHERE nim_nip = %s"
-    sql_insert = """
-        INSERT INTO items (
-            kode_tiket, pelapor_id, tipe_laporan, nama_barang,
-            kategori, lokasi, pertanyaan_rahasia, status
-        )
-        VALUES (%s, %s, %s, %s, %s, %s, %s, 'Aktif')
-    """
-
     try:
         with get_connection() as conn:
-            with conn.cursor(dictionary=True) as cur:
-                cur.execute(sql_user, (nim,))
-                user = cur.fetchone()
+            nim = input_non_empty("NIM/NIP Pelapor/Penemu: ")
+            user = resolve_user(conn, nim, allow_user_id=False, offer_register=True)
+            if not user:
+                print("Laporan dibatalkan karena user belum terdaftar.")
+                return
 
-                if not user:
-                    print(f"User dengan NIM '{nim}' tidak ditemukan di tabel users.")
-                    return
+            kode_tiket = generate_next_code(conn, "items", "kode_tiket", "TKT-")
+            print(f"Kode Tiket (Otomatis): {kode_tiket}")
 
-                params = (
-                    kode_tiket,
-                    user["user_id"],
-                    tipe_text,
-                    nama_barang,
-                    kategori,
-                    lokasi,
-                    pertanyaan_rahasia,
+            tipe_laporan = input_pilihan("Tipe Laporan (1. Hilang / 2. Temuan): ", ["1", "2"])
+            tipe_text = "Hilang" if tipe_laporan == "1" else "Temuan"
+            nama_barang = input_non_empty("Nama Barang: ")
+            kategori = pilih_kategori(conn)
+            lokasi = input_non_empty("Lokasi: ")
+            pertanyaan_rahasia = input_non_empty("Pertanyaan Rahasia Verifikasi: ")
+
+            try:
+                item_id = insert_into_table(
+                    conn,
+                    "items",
+                    {
+                        "kode_tiket": kode_tiket,
+                        "pelapor_id": user["user_id"],
+                        "tipe_laporan": tipe_text,
+                        "nama_barang": nama_barang,
+                        "kategori": kategori,
+                        "lokasi": lokasi,
+                        "pertanyaan_rahasia": pertanyaan_rahasia,
+                        "status": "Aktif",
+                    },
                 )
-                cur.execute(sql_insert, params)
-            conn.commit()
+                conn.commit()
+            except Error:
+                conn.rollback()
+                raise
+
         print(
-            f"Laporan barang berhasil disimpan atas nama {user['nama_lengkap']} "
-            f"(NIM: {nim}) dengan status 'Aktif'."
+            f"Laporan barang berhasil disimpan (ID: {item_id}, Tiket: {kode_tiket}) "
+            f"atas nama {user['nama_lengkap']} (NIM/NIP: {user['nim_nip']}) dengan status 'Aktif'."
         )
     except Error as e:
         print(f"Gagal menyimpan laporan: {e}")
