@@ -46,8 +46,12 @@ def tampilkan_daftar_barang(hanya_tipe=None):
         else "DAFTAR BARANG HILANG & TEMUAN"
     )
     print(f"\n=== {judul} (FR-04) ===")
-    where_clause = "WHERE i.tipe_laporan = %s" if hanya_tipe else ""
-    params = (hanya_tipe,) if hanya_tipe else ()
+    conditions = ["i.deleted_at IS NULL"]
+    params = []
+    if hanya_tipe:
+        conditions.append("i.tipe_laporan = %s")
+        params.append(hanya_tipe)
+    where_clause = "WHERE " + " AND ".join(conditions)
     sql = f"""
         SELECT
             i.item_id,
@@ -66,7 +70,7 @@ def tampilkan_daftar_barang(hanya_tipe=None):
     try:
         with get_connection() as conn:
             with conn.cursor(dictionary=True) as cur:
-                cur.execute(sql, params)
+                cur.execute(sql, tuple(params))
                 rows = cur.fetchall()
     except Error as e:
         print(f"Gagal memuat daftar barang: {e}")
