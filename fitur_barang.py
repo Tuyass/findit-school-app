@@ -39,9 +39,16 @@ def pilih_kategori(conn):
     return terpilih
 
 
-def tampilkan_daftar_barang():
-    print("\n=== DAFTAR BARANG HILANG & TEMUAN (FR-04) ===")
-    sql = """
+def tampilkan_daftar_barang(hanya_tipe=None):
+    judul = (
+        f"DAFTAR BARANG {str(hanya_tipe).upper()}"
+        if hanya_tipe
+        else "DAFTAR BARANG HILANG & TEMUAN"
+    )
+    print(f"\n=== {judul} (FR-04) ===")
+    where_clause = "WHERE i.tipe_laporan = %s" if hanya_tipe else ""
+    params = (hanya_tipe,) if hanya_tipe else ()
+    sql = f"""
         SELECT
             i.item_id,
             i.kode_tiket,
@@ -53,19 +60,25 @@ def tampilkan_daftar_barang():
             COALESCE(u.nama_lengkap, '-') AS nama_pelapor
         FROM items i
         LEFT JOIN users u ON i.pelapor_id = u.user_id
+        {where_clause}
         ORDER BY i.item_id DESC
     """
     try:
         with get_connection() as conn:
             with conn.cursor(dictionary=True) as cur:
-                cur.execute(sql)
+                cur.execute(sql, params)
                 rows = cur.fetchall()
     except Error as e:
         print(f"Gagal memuat daftar barang: {e}")
         return []
 
     if not rows:
-        print("Belum ada data barang.")
+        pesan_kosong = (
+            f"Belum ada data barang bertipe {hanya_tipe}."
+            if hanya_tipe
+            else "Belum ada data barang."
+        )
+        print(pesan_kosong)
         return []
 
     print(
@@ -100,9 +113,6 @@ def tambah_laporan_barang():
                 print("Laporan dibatalkan karena user belum terdaftar.")
                 return
 
-            kode_tiket = generate_next_code(conn, "items", "kode_tiket", "TKT-")
-            print(f"Kode Tiket (Otomatis): {kode_tiket}")
-
             user_role = get_user_role(conn, user["user_id"])
             role_lower = str(user_role or "").strip().lower()
 
@@ -118,37 +128,41 @@ def tambah_laporan_barang():
                 )
                 tipe_text = "Hilang" if tipe_laporan == "1" else "Temuan"
 
-            if tipe_text == "Temuan":
-                kategori = pilih_kategori(conn)
-                nama_barang = input_non_empty("Nama Barang: ")
-            else:
-                nama_barang = input_non_empty("Nama Barang: ")
-                kategori = pilih_kategori(conn)
+            nama_barang = input_non_empty("Nama Barang: ")
+            kategori = pilih_kategori(conn)
 
             lokasi = input_non_empty("Lokasi: ")
             pertanyaan_rahasia = input_non_empty("Pertanyaan Rahasia Verifikasi: ")
             jawaban_rahasia = input_non_empty("Jawaban Rahasia Verifikasi: ")
 
-            try:
-                item_id = insert_into_table(
-                    conn,
-                    "items",
-                    {
-                        "kode_tiket": kode_tiket,
-                        "pelapor_id": user["user_id"],
-                        "tipe_laporan": tipe_text,
-                        "nama_barang": nama_barang,
-                        "kategori": kategori,
-                        "lokasi": lokasi,
-                        "pertanyaan_rahasia": pertanyaan_rahasia,
-                        "jawaban_rahasia": jawaban_rahasia,
-                        "status": "Aktif",
-                    },
-                )
-                conn.commit()
-            except Error:
-                conn.rollback()
-                raise
+            max_percobaan = 3
+            item_id = None
+            kode_tiket = None
+            for percobaan in range(max_percobaan):
+                kode_tiket = generate_next_code(conn, "items", "kode_tiket", "TKT-")
+                try:
+                    item_id = insert_into_table(
+                        conn,
+                        "items",
+                        {
+                            "kode_tiket": kode_tiket,
+                            "pelapor_id": user["user_id"],
+                            "tipe_laporan": tipe_text,
+                            "nama_barang": nama_barang,
+                            "kategori": kategori,
+                            "lokasi": lokasi,
+                            "pertanyaan_rahasia": pertanyaan_rahasia,
+                            "jawaban_rahasia": jawaban_rahasia,
+                            "status": "Aktif",
+                        },
+                    )
+                    conn.commit()
+                    break
+                except Error as e:
+                    conn.rollback()
+                    if e.errno == 1062 and percobaan < max_percobaan - 1:
+                        continue
+                    raise
 
         print(
             f"Laporan barang berhasil disimpan (ID: {item_id}, Tiket: {kode_tiket}) "

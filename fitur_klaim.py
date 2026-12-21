@@ -15,7 +15,7 @@ from fitur_barang import tampilkan_daftar_barang
 
 def ajukan_klaim_barang():
     print("\n=== AJUKAN KLAIM BARANG (FR-05 & FR-07) ===")
-    rows = tampilkan_daftar_barang()
+    rows = tampilkan_daftar_barang(hanya_tipe="Temuan")
     if not rows:
         return
 

@@ -4,11 +4,11 @@ import mysql.connector
 from mysql.connector import Error
 
 DB_CONFIG = {
-    "host": "localhost",
-    "port": 3306,
-    "user": "root",
-    "password": "",
-    "database": "lost_and_found_db",
+    "host": os.environ.get("DB_HOST", "localhost"),
+    "port": int(os.environ.get("DB_PORT") or 3306),
+    "user": os.environ.get("DB_USER", "root"),
+    "password": os.environ.get("DB_PASSWORD", ""),
+    "database": os.environ.get("DB_NAME", "lost_and_found_db"),
 }
 
 
@@ -77,6 +77,18 @@ def ensure_jawaban_rahasia_column(conn):
             )
 
 
+def _pilih_enum(field, enum_opts, excluded=None):
+    """Tampilkan menu pilihan ENUM bernomor dengan opsi pengecualian."""
+    blocked = {str(x).lower() for x in (excluded or [])}
+    pilihan_opts = [opt for opt in enum_opts if opt.lower() not in blocked] or enum_opts
+    print(f"Pilih {field}:")
+    for idx, opt in enumerate(pilihan_opts, start=1):
+        print(f"  {idx}. {opt}")
+    valid_nums = [str(i) for i in range(1, len(pilihan_opts) + 1)]
+    chosen = input_pilihan(f"Pilih {field} (1-{len(pilihan_opts)}): ", valid_nums)
+    return pilihan_opts[int(chosen) - 1]
+
+
 def insert_into_table(conn, table_name, known_values, excluded_enum_options=None):
     """Sisipkan baris ke tabel sambil menangani kolom wajib tambahan atau kecocokan ENUM."""
     excluded_map = excluded_enum_options or {}
@@ -104,22 +116,13 @@ def insert_into_table(conn, table_name, known_values, excluded_enum_options=None
                     if matched is not None:
                         val = matched
                     else:
-                        print(f"Nilai '{val}' tidak cocok dengan ENUM kolom {field}: {', '.join(enum_opts)}")
-                        val = input_pilihan(f"Pilih {field}: ", enum_opts)
+                        print(f"Nilai '{val}' tidak cocok dengan ENUM kolom {field}.")
+                        val = _pilih_enum(field, enum_opts, excluded_map.get(field))
                 fields.append(field)
                 values.append(val)
             elif col.get("Null") == "NO" and col.get("Default") is None:
                 if enum_opts:
-                    blocked = {str(x).lower() for x in excluded_map.get(field, [])}
-                    pilihan_opts = [opt for opt in enum_opts if opt.lower() not in blocked] or enum_opts
-                    print(f"Pilih {field}:")
-                    for idx, opt in enumerate(pilihan_opts, start=1):
-                        print(f"  {idx}. {opt}")
-                    valid_nums = [str(i) for i in range(1, len(pilihan_opts) + 1)]
-                    chosen = input_pilihan(
-                        f"Pilih {field} (1-{len(pilihan_opts)}): ", valid_nums
-                    )
-                    val = pilihan_opts[int(chosen) - 1]
+                    val = _pilih_enum(field, enum_opts, excluded_map.get(field))
                 else:
                     val = input_non_empty(f"Masukkan {field} ({col.get('Type')}): ")
                 fields.append(field)
