@@ -24,13 +24,24 @@ def ajukan_klaim_barang():
         with get_connection() as conn:
             with conn.cursor(dictionary=True) as cur:
                 cur.execute(
-                    "SELECT item_id, nama_barang, pertanyaan_rahasia, status FROM items WHERE item_id = %s",
+                    """
+                    SELECT item_id, pelapor_id, tipe_laporan, nama_barang, pertanyaan_rahasia, status
+                    FROM items
+                    WHERE item_id = %s
+                    """,
                     (item_id,),
                 )
                 item = cur.fetchone()
 
                 if not item:
                     print("Barang dengan item_id tersebut tidak ditemukan.")
+                    return
+
+                if str(item["tipe_laporan"] or "").lower() != "temuan":
+                    print(
+                        f"Laporan bertipe '{item['tipe_laporan']}' tidak dapat diklaim. "
+                        "Hanya barang bertipe 'Temuan' yang dapat diklaim."
+                    )
                     return
 
                 if str(item["status"] or "").lower() not in ("aktif", "diklaim"):
@@ -45,7 +56,29 @@ def ajukan_klaim_barang():
                 print("Pengajuan klaim dibatalkan karena user pengklaim belum terdaftar.")
                 return
 
+            if pengklaim["user_id"] == item["pelapor_id"]:
+                print("Anda tidak dapat mengklaim barang yang Anda laporkan sendiri.")
+                return
+
             with conn.cursor(dictionary=True) as cur:
+                cur.execute(
+                    """
+                    SELECT claim_id, status_klaim
+                    FROM claims
+                    WHERE item_id = %s
+                      AND pengklaim_id = %s
+                      AND status_klaim IN ('Menunggu', 'Disetujui')
+                    LIMIT 1
+                    """,
+                    (item_id, pengklaim["user_id"]),
+                )
+                klaim_ada = cur.fetchone()
+                if klaim_ada:
+                    print(
+                        f"Anda sudah memiliki klaim untuk barang ini dengan status '{klaim_ada['status_klaim']}'."
+                    )
+                    return
+
                 while True:
                     kode_klaim = input_non_empty("Kode Klaim (contoh KLM-003): ").upper()
                     cur.execute(
