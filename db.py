@@ -216,7 +216,7 @@ def resolve_user(conn, identifier, allow_user_id=False, offer_register=True):
             (identifier,),
         )
         user = cur.fetchone()
-        if not user and allow_user_id and identifier.isdigit():
+        if not user and allow_user_id and identifier.isascii() and identifier.isdigit():
             cur.execute(
                 "SELECT user_id, nim_nip, nama_lengkap FROM users WHERE user_id = %s",
                 (int(identifier),),

@@ -1,6 +1,7 @@
 from mysql.connector import Error
 from db import (
     ensure_jawaban_rahasia_column,
+    generate_next_code,
     get_connection,
     input_int,
     input_non_empty,
@@ -48,12 +49,20 @@ def ajukan_klaim_barang():
                     print(f"Barang berstatus '{item['status']}' dan tidak dapat diklaim.")
                     return
 
-            pengklaim_ident = input_non_empty("NIM/NIP atau user_id Pengklaim: ")
+            pengklaim_ident = input_non_empty("NIM/NIP Pengklaim: ")
             pengklaim = resolve_user(
-                conn, pengklaim_ident, allow_user_id=True, offer_register=True
+                conn, pengklaim_ident, allow_user_id=False, offer_register=True
             )
             if not pengklaim:
                 print("Pengajuan klaim dibatalkan karena user pengklaim belum terdaftar.")
+                return
+
+            konfirmasi_user = input_pilihan(
+                f"Pengklaim: {pengklaim['nama_lengkap']} (NIM/NIP: {pengklaim['nim_nip']}). Lanjutkan? (y/n): ",
+                ["y", "Y", "n", "N"],
+            ).lower()
+            if konfirmasi_user != "y":
+                print("Pengajuan klaim dibatalkan.")
                 return
 
             if pengklaim["user_id"] == item["pelapor_id"]:
@@ -79,42 +88,39 @@ def ajukan_klaim_barang():
                     )
                     return
 
-                while True:
-                    kode_klaim = input_non_empty("Kode Klaim (contoh KLM-003): ").upper()
-                    cur.execute(
-                        "SELECT claim_id FROM claims WHERE kode_klaim = %s",
-                        (kode_klaim,),
-                    )
-                    if cur.fetchone():
-                        print(f"Kode Klaim '{kode_klaim}' sudah ada. Gunakan kode lain.")
-                    else:
-                        break
-
             print(f"\nBarang terpilih : {item['nama_barang']}")
             print(f"Pertanyaan      : {item['pertanyaan_rahasia'] or '-'}")
             jawaban = input_non_empty("Jawaban Verifikasi Anda: ")
 
-            try:
-                claim_id = insert_into_table(
-                    conn,
-                    "claims",
-                    {
-                        "kode_klaim": kode_klaim,
-                        "item_id": item_id,
-                        "pengklaim_id": pengklaim["user_id"],
-                        "jawaban_verifikasi": jawaban,
-                        "status_klaim": "Menunggu",
-                    },
-                )
-                with conn.cursor() as cur:
-                    cur.execute(
-                        "UPDATE items SET status = 'Diklaim' WHERE item_id = %s",
-                        (item_id,),
+            max_percobaan = 3
+            claim_id = None
+            kode_klaim = None
+            for percobaan in range(max_percobaan):
+                kode_klaim = generate_next_code(conn, "claims", "kode_klaim", "KLM-")
+                try:
+                    claim_id = insert_into_table(
+                        conn,
+                        "claims",
+                        {
+                            "kode_klaim": kode_klaim,
+                            "item_id": item_id,
+                            "pengklaim_id": pengklaim["user_id"],
+                            "jawaban_verifikasi": jawaban,
+                            "status_klaim": "Menunggu",
+                        },
                     )
-                conn.commit()
-            except Error:
-                conn.rollback()
-                raise
+                    with conn.cursor() as cur:
+                        cur.execute(
+                            "UPDATE items SET status = 'Diklaim' WHERE item_id = %s",
+                            (item_id,),
+                        )
+                    conn.commit()
+                    break
+                except Error as e:
+                    conn.rollback()
+                    if e.errno == 1062 and percobaan < max_percobaan - 1:
+                        continue
+                    raise
 
         print(
             f"Klaim berhasil diajukan (Claim ID: {claim_id}, Kode: {kode_klaim}) "
