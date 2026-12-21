@@ -48,17 +48,28 @@ def main():
     while True:
         clear_screen()
         tampilkan_menu()
-        pilihan = input_pilihan(
-            "Pilih menu (0-9): ",
-            ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"],
-        )
+        try:
+            pilihan = input_pilihan(
+                "Pilih menu (0-9): ",
+                ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"],
+            )
+        except (KeyboardInterrupt, EOFError):
+            print("\nProgram selesai. Sampai jumpa.")
+            sys.exit(0)
 
         if pilihan == "0":
             print("Program selesai. Sampai jumpa.")
             sys.exit(0)
 
-        menu_actions[pilihan]()
-        pause()
+        try:
+            menu_actions[pilihan]()
+        except (KeyboardInterrupt, EOFError):
+            print("\nDibatalkan.")
+
+        try:
+            pause()
+        except (KeyboardInterrupt, EOFError):
+            print()
 
 
 if __name__ == "__main__":

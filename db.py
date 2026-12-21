@@ -4,11 +4,11 @@ import mysql.connector
 from mysql.connector import Error
 
 DB_CONFIG = {
-    "host": "localhost",
-    "port": 3306,
-    "user": "root",
-    "password": "",
-    "database": "lost_and_found_db",
+    "host": os.environ.get("DB_HOST", "localhost"),
+    "port": int(os.environ.get("DB_PORT") or 3306),
+    "user": os.environ.get("DB_USER", "root"),
+    "password": os.environ.get("DB_PASSWORD", ""),
+    "database": os.environ.get("DB_NAME", "lost_and_found_db"),
 }
 
 
@@ -77,6 +77,18 @@ def ensure_jawaban_rahasia_column(conn):
             )
 
 
+def _pilih_enum(field, enum_opts, excluded=None):
+    """Tampilkan menu pilihan ENUM bernomor dengan opsi pengecualian."""
+    blocked = {str(x).lower() for x in (excluded or [])}
+    pilihan_opts = [opt for opt in enum_opts if opt.lower() not in blocked] or enum_opts
+    print(f"Pilih {field}:")
+    for idx, opt in enumerate(pilihan_opts, start=1):
+        print(f"  {idx}. {opt}")
+    valid_nums = [str(i) for i in range(1, len(pilihan_opts) + 1)]
+    chosen = input_pilihan(f"Pilih {field} (1-{len(pilihan_opts)}): ", valid_nums)
+    return pilihan_opts[int(chosen) - 1]
+
+
 def insert_into_table(conn, table_name, known_values, excluded_enum_options=None):
     """Sisipkan baris ke tabel sambil menangani kolom wajib tambahan atau kecocokan ENUM."""
     excluded_map = excluded_enum_options or {}
@@ -104,22 +116,13 @@ def insert_into_table(conn, table_name, known_values, excluded_enum_options=None
                     if matched is not None:
                         val = matched
                     else:
-                        print(f"Nilai '{val}' tidak cocok dengan ENUM kolom {field}: {', '.join(enum_opts)}")
-                        val = input_pilihan(f"Pilih {field}: ", enum_opts)
+                        print(f"Nilai '{val}' tidak cocok dengan ENUM kolom {field}.")
+                        val = _pilih_enum(field, enum_opts, excluded_map.get(field))
                 fields.append(field)
                 values.append(val)
             elif col.get("Null") == "NO" and col.get("Default") is None:
                 if enum_opts:
-                    blocked = {str(x).lower() for x in excluded_map.get(field, [])}
-                    pilihan_opts = [opt for opt in enum_opts if opt.lower() not in blocked] or enum_opts
-                    print(f"Pilih {field}:")
-                    for idx, opt in enumerate(pilihan_opts, start=1):
-                        print(f"  {idx}. {opt}")
-                    valid_nums = [str(i) for i in range(1, len(pilihan_opts) + 1)]
-                    chosen = input_pilihan(
-                        f"Pilih {field} (1-{len(pilihan_opts)}): ", valid_nums
-                    )
-                    val = pilihan_opts[int(chosen) - 1]
+                    val = _pilih_enum(field, enum_opts, excluded_map.get(field))
                 else:
                     val = input_non_empty(f"Masukkan {field} ({col.get('Type')}): ")
                 fields.append(field)
@@ -134,21 +137,25 @@ def insert_into_table(conn, table_name, known_values, excluded_enum_options=None
         return cur.lastrowid
 
 
-def _register_user_with_conn(conn, nim_nip):
+def _register_user_with_conn(conn, nim_nip, default_peran=None):
     nama_lengkap = input_non_empty("Nama Lengkap User Baru: ")
+    known_values = {
+        "nim_nip": nim_nip,
+        "nama_lengkap": nama_lengkap,
+    }
+    if default_peran:
+        known_values["peran"] = default_peran
     new_id = insert_into_table(
         conn,
         "users",
-        {
-            "nim_nip": nim_nip,
-            "nama_lengkap": nama_lengkap,
-        },
+        known_values,
         excluded_enum_options={"peran": ["Petugas"]},
     )
     return {
         "user_id": new_id,
         "nim_nip": nim_nip,
         "nama_lengkap": nama_lengkap,
+        "baru_didaftar": True,
     }
 
 
@@ -208,7 +215,9 @@ def require_petugas(conn):
     return user
 
 
-def resolve_user(conn, identifier, allow_user_id=False, offer_register=True):
+def resolve_user(
+    conn, identifier, allow_user_id=False, offer_register=True, default_peran=None
+):
     """Cari user berdasarkan nim_nip (atau user_id jika diizinkan); tawarkan registrasi bila belum ada."""
     with conn.cursor(dictionary=True) as cur:
         cur.execute(
@@ -237,7 +246,7 @@ def resolve_user(conn, identifier, allow_user_id=False, offer_register=True):
     if daftar != "y":
         return None
 
-    new_user = _register_user_with_conn(conn, identifier)
+    new_user = _register_user_with_conn(conn, identifier, default_peran=default_peran)
     conn.commit()
     print(f"User baru '{new_user['nama_lengkap']}' (NIM/NIP: {identifier}) berhasil didaftarkan.")
     return new_user
@@ -247,6 +256,8 @@ def tampilkan_daftar_user():
     print("\n=== DAFTAR USER TERDAFTAR ===")
     try:
         with get_connection() as conn:
+            if not require_petugas(conn):
+                return []
             with conn.cursor(dictionary=True) as cur:
                 cur.execute("SELECT user_id, nim_nip, nama_lengkap FROM users ORDER BY user_id ASC")
                 rows = cur.fetchall()

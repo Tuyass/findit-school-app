@@ -17,26 +17,13 @@ def hapus_data_barang():
             item_id = input_int("\nMasukkan item_id barang yang ingin dihapus: ")
             with conn.cursor(dictionary=True) as cur:
                 cur.execute(
-                    "SELECT item_id, kode_tiket, nama_barang FROM items WHERE item_id = %s",
+                    "SELECT item_id, kode_tiket, nama_barang FROM items WHERE item_id = %s AND deleted_at IS NULL",
                     (item_id,),
                 )
                 item = cur.fetchone()
                 if not item:
                     print("Barang dengan item_id tersebut tidak ditemukan.")
                     return
-
-                cur.execute(
-                    "SELECT COUNT(*) AS jumlah_klaim FROM claims WHERE item_id = %s",
-                    (item_id,),
-                )
-                klaim_info = cur.fetchone() or {}
-                jumlah_klaim = int(klaim_info.get("jumlah_klaim") or 0)
-
-                if jumlah_klaim > 0:
-                    print(
-                        f"Perhatian: Barang '{item['nama_barang']}' memiliki {jumlah_klaim} "
-                        "data klaim terkait yang akan ikut terhapus."
-                    )
 
                 konfirmasi = input_pilihan(
                     f"Yakin menghapus barang ID {item_id} ({item['kode_tiket']} - {item['nama_barang']})? (y/n): ",
@@ -48,9 +35,10 @@ def hapus_data_barang():
                     return
 
                 try:
-                    if jumlah_klaim > 0:
-                        cur.execute("DELETE FROM claims WHERE item_id = %s", (item_id,))
-                    cur.execute("DELETE FROM items WHERE item_id = %s", (item_id,))
+                    cur.execute(
+                        "UPDATE items SET deleted_at = NOW() WHERE item_id = %s AND deleted_at IS NULL",
+                        (item_id,),
+                    )
                     affected = cur.rowcount
                     conn.commit()
                 except Error:
@@ -75,6 +63,7 @@ def statistik_per_kategori():
             SUM(CASE WHEN tipe_laporan = 'Temuan' THEN 1 ELSE 0 END) AS jumlah_temuan,
             SUM(CASE WHEN status = 'Selesai' THEN 1 ELSE 0 END) AS jumlah_selesai
         FROM items
+        WHERE deleted_at IS NULL
         GROUP BY COALESCE(NULLIF(kategori, ''), 'Tanpa Kategori')
         ORDER BY total_barang DESC, kategori ASC
     """
