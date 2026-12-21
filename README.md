@@ -137,7 +137,7 @@ Aplikasi memiliki **10 menu utama** (`0`–`9`) pada `main.py`.
 ### 1. Lihat Daftar Barang (FR-04)
 Menampilkan seluruh laporan barang hilang dan temuan yang masih aktif (`deleted_at IS NULL`) beserta ID, kode tiket, tipe, nama barang, kategori, lokasi, status, dan nama pelapor (`LEFT JOIN` ke tabel `users`).
 
-![Lihat Daftar Barang](screenshots/01-daftar-barang.png)
+![Daftar Barang Hilang dan Temuan](screenshots/01a-daftar-barang.png)
 
 *Perubahan status barang menjadi `Diklaim` setelah ada klaim yang diajukan:*
 
@@ -168,23 +168,23 @@ Menampilkan daftar barang bertipe **`Temuan`** yang masih aktif dan dapat diklai
 ### 4. Lihat Daftar Klaim (FR-08)
 **Khusus peran `Petugas`** (diverifikasi melalui NIM/NIP pada `require_petugas`). Menampilkan seluruh klaim yang masuk untuk barang aktif (`deleted_at IS NULL`) beserta barang terkait, nama pengklaim, status klaim, dan pertanyaan rahasia (tanpa menampilkan jawaban pengklaim maupun `jawaban_rahasia` asli).
 
-![Lihat Daftar Klaim](screenshots/04-daftar-klaim.png)
+*Verifikasi akses petugas dan daftar klaim masuk tanpa menampilkan jawaban:*
+
+![Verifikasi Petugas dan Daftar Klaim Masuk](screenshots/04-daftar-klaim-petugas.png)
 
 ### 5. Verifikasi Klaim Petugas (FR-05 & FR-09)
 **Khusus peran `Petugas`** (diverifikasi melalui NIM/NIP pada `require_petugas`). Petugas meninjau klaim berstatus `Menunggu` sambil membandingkan **Jawaban Pengklaim** dengan **`jawaban_rahasia` asli** (keduanya hanya ditampilkan setelah akses `Petugas` terverifikasi), lalu memilih keputusan **`1. Disetujui`** atau **`2. Ditolak`**. Sebelum pembaruan, sistem mengunci baris `items` dan `claims` (`SELECT ... FOR UPDATE`) serta mengecek ulang status `'Menunggu'`. Jika disetujui, status barang menjadi `Selesai` dan klaim lain untuk barang yang sama otomatis ditolak.
 
-*Daftar klaim yang ditampilkan saat verifikasi:*
+*Verifikasi akses petugas, perbandingan jawaban pengklaim vs jawaban asli, dan proses keputusan klaim:*
 
-![Verifikasi Klaim - Daftar Klaim](screenshots/05a-verifikasi-klaim-daftar.png)
-
-*Validasi input `claim_id` dan pembaruan status klaim menjadi `Disetujui` serta barang menjadi `Selesai`:*
-
-![Verifikasi Klaim - Proses Keputusan](screenshots/05b-verifikasi-klaim-proses.png)
+![Verifikasi Klaim Petugas dan Keputusan Klaim](screenshots/05-verifikasi-klaim-petugas.png)
 
 ### 6. Hapus Data Barang (FR-06)
 **Khusus peran `Petugas`** (diverifikasi melalui NIM/NIP pada `require_petugas`). Melakukan *soft delete* pada data barang aktif berdasarkan `item_id` dengan mengisi `deleted_at = NOW()` setelah konfirmasi (`y/n`), sementara data pada tabel `claims` tetap dipertahankan.
 
-![Hapus Data Barang](screenshots/06-hapus-data-barang.png)
+*Verifikasi akses petugas dan penghapusan data barang (soft delete):*
+
+![Verifikasi Petugas dan Hapus Data Barang](screenshots/06-hapus-data-barang-petugas.png)
 
 ### 7. Laporan Statistik per Kategori (FR-10)
 Menampilkan rekapitulasi jumlah barang aktif (`deleted_at IS NULL`) per kategori menggunakan agregasi SQL (`COUNT`, `SUM`, `CASE WHEN`, `GROUP BY`), mencakup total barang, jumlah `Hilang`, jumlah `Temuan`, dan jumlah `Selesai`.
@@ -194,7 +194,9 @@ Menampilkan rekapitulasi jumlah barang aktif (`deleted_at IS NULL`) per kategori
 ### 8. Lihat Daftar User
 **Khusus peran `Petugas`** (diverifikasi melalui NIM/NIP pada `require_petugas`). Menampilkan seluruh pengguna terdaftar (`user_id`, `nim_nip`, `nama_lengkap`) diurutkan berdasarkan `user_id`.
 
-![Lihat Daftar User](screenshots/08-daftar-user.png)
+*Verifikasi akses petugas dan daftar user terdaftar:*
+
+![Verifikasi Petugas dan Daftar User Terdaftar](screenshots/08-daftar-user-petugas.png)
 
 ### 9. Tambah User Baru
 Menambahkan pengguna baru secara manual melalui pendaftaran publik dengan pemeriksaan duplikasi `NIM/NIP` dan pengisian kolom wajib (`email`, `no_hp`, `peran` terbatas pada `Pelapor` dan `Penemu`).
@@ -309,7 +311,7 @@ ALTER TABLE items
   ADD COLUMN deleted_at DATETIME NULL DEFAULT NULL AFTER tanggal_lapor;
 ```
 
-3. Karena pendaftaran akun melalui aplikasi menonaktifkan opsi peran `Petugas`, tambahkan minimal satu akun `Petugas` langsung di MySQL agar Menu 5 (Verifikasi Klaim) dan Menu 6 (Hapus Data Barang) dapat digunakan:
+3. Karena pendaftaran akun melalui aplikasi menonaktifkan opsi peran `Petugas`, tambahkan minimal satu akun `Petugas` langsung di MySQL agar Menu 4 (Daftar Klaim), Menu 5 (Verifikasi Klaim), Menu 6 (Hapus Data Barang), dan Menu 8 (Daftar User) dapat digunakan:
 
 ```sql
 INSERT INTO users (nim_nip, nama_lengkap, email, no_hp, peran)
