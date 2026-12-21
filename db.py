@@ -67,8 +67,19 @@ def get_enum_options(conn, table_name, column_name):
     return _parse_enum_options(col.get("Type"))
 
 
-def insert_into_table(conn, table_name, known_values):
+def ensure_jawaban_rahasia_column(conn):
+    """Tambahkan kolom items.jawaban_rahasia jika belum ada di tabel items."""
+    with conn.cursor(dictionary=True) as cur:
+        cur.execute("SHOW COLUMNS FROM `items` LIKE 'jawaban_rahasia'")
+        if not cur.fetchone():
+            cur.execute(
+                "ALTER TABLE `items` ADD COLUMN `jawaban_rahasia` VARCHAR(255) NULL AFTER `pertanyaan_rahasia`"
+            )
+
+
+def insert_into_table(conn, table_name, known_values, excluded_enum_options=None):
     """Sisipkan baris ke tabel sambil menangani kolom wajib tambahan atau kecocokan ENUM."""
+    excluded_map = excluded_enum_options or {}
     with conn.cursor(dictionary=True) as cur:
         cur.execute(f"SHOW COLUMNS FROM `{table_name}`")
         columns = cur.fetchall()
@@ -99,14 +110,16 @@ def insert_into_table(conn, table_name, known_values):
                 values.append(val)
             elif col.get("Null") == "NO" and col.get("Default") is None:
                 if enum_opts:
+                    blocked = {str(x).lower() for x in excluded_map.get(field, [])}
+                    pilihan_opts = [opt for opt in enum_opts if opt.lower() not in blocked] or enum_opts
                     print(f"Pilih {field}:")
-                    for idx, opt in enumerate(enum_opts, start=1):
+                    for idx, opt in enumerate(pilihan_opts, start=1):
                         print(f"  {idx}. {opt}")
-                    valid_nums = [str(i) for i in range(1, len(enum_opts) + 1)]
+                    valid_nums = [str(i) for i in range(1, len(pilihan_opts) + 1)]
                     chosen = input_pilihan(
-                        f"Pilih {field} (1-{len(enum_opts)}): ", valid_nums
+                        f"Pilih {field} (1-{len(pilihan_opts)}): ", valid_nums
                     )
-                    val = enum_opts[int(chosen) - 1]
+                    val = pilihan_opts[int(chosen) - 1]
                 else:
                     val = input_non_empty(f"Masukkan {field} ({col.get('Type')}): ")
                 fields.append(field)
@@ -130,6 +143,7 @@ def _register_user_with_conn(conn, nim_nip):
             "nim_nip": nim_nip,
             "nama_lengkap": nama_lengkap,
         },
+        excluded_enum_options={"peran": ["Petugas"]},
     )
     return {
         "user_id": new_id,
@@ -172,6 +186,28 @@ def get_user_role(conn, user_id):
         return row.get(role_col) if row else None
 
 
+def require_petugas(conn):
+    """Validasi bahwa menu hanya dapat diakses oleh user dengan peran 'Petugas'."""
+    nim_nip = input_non_empty("Masukkan NIM/NIP Petugas: ")
+    with conn.cursor(dictionary=True) as cur:
+        cur.execute(
+            "SELECT user_id, nim_nip, nama_lengkap, peran FROM users WHERE nim_nip = %s",
+            (nim_nip,),
+        )
+        user = cur.fetchone()
+
+    if not user:
+        print(f"Akses ditolak. User dengan NIM/NIP '{nim_nip}' tidak ditemukan.")
+        return None
+
+    if user.get("peran") != "Petugas":
+        print("Akses ditolak. Menu ini hanya dapat diakses oleh Petugas.")
+        return None
+
+    print(f"Akses petugas terverifikasi: {user['nama_lengkap']}.")
+    return user
+
+
 def resolve_user(conn, identifier, allow_user_id=False, offer_register=True):
     """Cari user berdasarkan nim_nip (atau user_id jika diizinkan); tawarkan registrasi bila belum ada."""
     with conn.cursor(dictionary=True) as cur:
@@ -180,7 +216,7 @@ def resolve_user(conn, identifier, allow_user_id=False, offer_register=True):
             (identifier,),
         )
         user = cur.fetchone()
-        if not user and allow_user_id and identifier.isdigit():
+        if not user and allow_user_id and identifier.isascii() and identifier.isdigit():
             cur.execute(
                 "SELECT user_id, nim_nip, nama_lengkap FROM users WHERE user_id = %s",
                 (int(identifier),),

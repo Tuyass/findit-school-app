@@ -1,10 +1,13 @@
 from mysql.connector import Error
 from db import (
+    ensure_jawaban_rahasia_column,
+    generate_next_code,
     get_connection,
     input_int,
     input_non_empty,
     input_pilihan,
     insert_into_table,
+    require_petugas,
     resolve_user,
 )
 from fitur_barang import tampilkan_daftar_barang
@@ -22,7 +25,11 @@ def ajukan_klaim_barang():
         with get_connection() as conn:
             with conn.cursor(dictionary=True) as cur:
                 cur.execute(
-                    "SELECT item_id, nama_barang, pertanyaan_rahasia, status FROM items WHERE item_id = %s",
+                    """
+                    SELECT item_id, pelapor_id, tipe_laporan, nama_barang, pertanyaan_rahasia, status
+                    FROM items
+                    WHERE item_id = %s
+                    """,
                     (item_id,),
                 )
                 item = cur.fetchone()
@@ -31,55 +38,89 @@ def ajukan_klaim_barang():
                     print("Barang dengan item_id tersebut tidak ditemukan.")
                     return
 
+                if str(item["tipe_laporan"] or "").lower() != "temuan":
+                    print(
+                        f"Laporan bertipe '{item['tipe_laporan']}' tidak dapat diklaim. "
+                        "Hanya barang bertipe 'Temuan' yang dapat diklaim."
+                    )
+                    return
+
                 if str(item["status"] or "").lower() not in ("aktif", "diklaim"):
                     print(f"Barang berstatus '{item['status']}' dan tidak dapat diklaim.")
                     return
 
-            pengklaim_ident = input_non_empty("NIM/NIP atau user_id Pengklaim: ")
+            pengklaim_ident = input_non_empty("NIM/NIP Pengklaim: ")
             pengklaim = resolve_user(
-                conn, pengklaim_ident, allow_user_id=True, offer_register=True
+                conn, pengklaim_ident, allow_user_id=False, offer_register=True
             )
             if not pengklaim:
                 print("Pengajuan klaim dibatalkan karena user pengklaim belum terdaftar.")
                 return
 
+            konfirmasi_user = input_pilihan(
+                f"Pengklaim: {pengklaim['nama_lengkap']} (NIM/NIP: {pengklaim['nim_nip']}). Lanjutkan? (y/n): ",
+                ["y", "Y", "n", "N"],
+            ).lower()
+            if konfirmasi_user != "y":
+                print("Pengajuan klaim dibatalkan.")
+                return
+
+            if pengklaim["user_id"] == item["pelapor_id"]:
+                print("Anda tidak dapat mengklaim barang yang Anda laporkan sendiri.")
+                return
+
             with conn.cursor(dictionary=True) as cur:
-                while True:
-                    kode_klaim = input_non_empty("Kode Klaim (contoh KLM-003): ").upper()
-                    cur.execute(
-                        "SELECT claim_id FROM claims WHERE kode_klaim = %s",
-                        (kode_klaim,),
+                cur.execute(
+                    """
+                    SELECT claim_id, status_klaim
+                    FROM claims
+                    WHERE item_id = %s
+                      AND pengklaim_id = %s
+                      AND status_klaim IN ('Menunggu', 'Disetujui')
+                    LIMIT 1
+                    """,
+                    (item_id, pengklaim["user_id"]),
+                )
+                klaim_ada = cur.fetchone()
+                if klaim_ada:
+                    print(
+                        f"Anda sudah memiliki klaim untuk barang ini dengan status '{klaim_ada['status_klaim']}'."
                     )
-                    if cur.fetchone():
-                        print(f"Kode Klaim '{kode_klaim}' sudah ada. Gunakan kode lain.")
-                    else:
-                        break
+                    return
 
             print(f"\nBarang terpilih : {item['nama_barang']}")
             print(f"Pertanyaan      : {item['pertanyaan_rahasia'] or '-'}")
             jawaban = input_non_empty("Jawaban Verifikasi Anda: ")
 
-            try:
-                claim_id = insert_into_table(
-                    conn,
-                    "claims",
-                    {
-                        "kode_klaim": kode_klaim,
-                        "item_id": item_id,
-                        "pengklaim_id": pengklaim["user_id"],
-                        "jawaban_verifikasi": jawaban,
-                        "status_klaim": "Menunggu",
-                    },
-                )
-                with conn.cursor() as cur:
-                    cur.execute(
-                        "UPDATE items SET status = 'Diklaim' WHERE item_id = %s",
-                        (item_id,),
+            max_percobaan = 3
+            claim_id = None
+            kode_klaim = None
+            for percobaan in range(max_percobaan):
+                kode_klaim = generate_next_code(conn, "claims", "kode_klaim", "KLM-")
+                try:
+                    claim_id = insert_into_table(
+                        conn,
+                        "claims",
+                        {
+                            "kode_klaim": kode_klaim,
+                            "item_id": item_id,
+                            "pengklaim_id": pengklaim["user_id"],
+                            "jawaban_verifikasi": jawaban,
+                            "status_klaim": "Menunggu",
+                        },
                     )
-                conn.commit()
-            except Error:
-                conn.rollback()
-                raise
+                    with conn.cursor() as cur:
+                        cur.execute(
+                            "UPDATE items SET status = 'Diklaim' WHERE item_id = %s",
+                            (item_id,),
+                        )
+                    conn.commit()
+                    break
+                except Error as e:
+                    conn.rollback()
+                    if e.errno == 1062 and percobaan < max_percobaan - 1:
+                        continue
+                    raise
 
         print(
             f"Klaim berhasil diajukan (Claim ID: {claim_id}, Kode: {kode_klaim}) "
@@ -89,9 +130,14 @@ def ajukan_klaim_barang():
         print(f"Gagal mengajukan klaim: {e}")
 
 
-def tampilkan_daftar_klaim():
+def tampilkan_daftar_klaim(tampilkan_jawaban_asli=False):
     print("\n=== DAFTAR KLAIM MASUK (FR-08) ===")
-    sql = """
+    kolom_jawaban_asli = (
+        ", COALESCE(NULLIF(i.jawaban_rahasia, ''), '-') AS jawaban_asli"
+        if tampilkan_jawaban_asli
+        else ""
+    )
+    sql = f"""
         SELECT
             c.claim_id,
             c.kode_klaim,
@@ -100,7 +146,7 @@ def tampilkan_daftar_klaim():
             COALESCE(i.pertanyaan_rahasia, '-') AS pertanyaan_rahasia,
             COALESCE(u.nama_lengkap, '-') AS nama_pengklaim,
             c.jawaban_verifikasi,
-            c.status_klaim
+            c.status_klaim{kolom_jawaban_asli}
         FROM claims c
         LEFT JOIN items i ON c.item_id = i.item_id
         LEFT JOIN users u ON c.pengklaim_id = u.user_id
@@ -108,6 +154,8 @@ def tampilkan_daftar_klaim():
     """
     try:
         with get_connection() as conn:
+            if tampilkan_jawaban_asli:
+                ensure_jawaban_rahasia_column(conn)
             with conn.cursor(dictionary=True) as cur:
                 cur.execute(sql)
                 rows = cur.fetchall()
@@ -124,14 +172,28 @@ def tampilkan_daftar_klaim():
             f"[{r['claim_id']}] {r['kode_klaim'] or '-'} | Barang: {r['nama_barang']} (Item ID: {r['item_id']}) "
             f"| Pengklaim: {r['nama_pengklaim']} | Status: {r['status_klaim'] or '-'}"
         )
-        print(f"     Pertanyaan : {r['pertanyaan_rahasia']}")
-        print(f"     Jawaban    : {r['jawaban_verifikasi'] or '-'}")
+        print(f"     Pertanyaan        : {r['pertanyaan_rahasia']}")
+        if tampilkan_jawaban_asli:
+            print(
+                f"     Jawaban Pengklaim : {r['jawaban_verifikasi'] or '-'} "
+                f"| Jawaban Asli: {r.get('jawaban_asli') or '-'}"
+            )
+        else:
+            print(f"     Jawaban Pengklaim : {r['jawaban_verifikasi'] or '-'}")
     return rows
 
 
 def verifikasi_klaim_petugas():
     print("\n=== VERIFIKASI KLAIM PETUGAS (FR-05 & FR-09) ===")
-    rows = tampilkan_daftar_klaim()
+    try:
+        with get_connection() as conn:
+            if not require_petugas(conn):
+                return
+    except Error as e:
+        print(f"Gagal memverifikasi akses petugas: {e}")
+        return
+
+    rows = tampilkan_daftar_klaim(tampilkan_jawaban_asli=True)
     if not rows:
         return
 
@@ -143,9 +205,22 @@ def verifikasi_klaim_petugas():
 
     try:
         with get_connection() as conn:
+            ensure_jawaban_rahasia_column(conn)
             with conn.cursor(dictionary=True) as cur:
                 cur.execute(
-                    "SELECT claim_id, item_id, status_klaim FROM claims WHERE claim_id = %s",
+                    """
+                    SELECT
+                        c.claim_id,
+                        c.item_id,
+                        c.status_klaim,
+                        c.jawaban_verifikasi,
+                        COALESCE(i.nama_barang, '-') AS nama_barang,
+                        COALESCE(i.pertanyaan_rahasia, '-') AS pertanyaan_rahasia,
+                        COALESCE(NULLIF(i.jawaban_rahasia, ''), '-') AS jawaban_asli
+                    FROM claims c
+                    LEFT JOIN items i ON c.item_id = i.item_id
+                    WHERE c.claim_id = %s
+                    """,
                     (claim_id,),
                 )
                 klaim = cur.fetchone()
@@ -158,6 +233,13 @@ def verifikasi_klaim_petugas():
                         f"Klaim ID {claim_id} sudah diproses dengan status '{klaim['status_klaim']}'."
                     )
                     return
+
+                print(f"\nBarang            : {klaim['nama_barang']}")
+                print(f"Pertanyaan        : {klaim['pertanyaan_rahasia']}")
+                print(
+                    f"Jawaban Pengklaim : {klaim['jawaban_verifikasi'] or '-'} "
+                    f"| Jawaban Asli: {klaim['jawaban_asli']}"
+                )
 
                 keputusan = input_pilihan(
                     "Keputusan (1. Disetujui / 2. Ditolak): ", ["1", "2"]
