@@ -1,5 +1,6 @@
 from mysql.connector import Error
 from db import (
+    ensure_jawaban_rahasia_column,
     generate_next_code,
     get_connection,
     get_enum_options,
@@ -92,6 +93,7 @@ def tambah_laporan_barang():
     print("\n=== TAMBAH LAPORAN BARANG (FR-03) ===")
     try:
         with get_connection() as conn:
+            ensure_jawaban_rahasia_column(conn)
             nim = input_non_empty("NIM/NIP Pelapor/Penemu: ")
             user = resolve_user(conn, nim, allow_user_id=False, offer_register=True)
             if not user:
@@ -125,6 +127,7 @@ def tambah_laporan_barang():
 
             lokasi = input_non_empty("Lokasi: ")
             pertanyaan_rahasia = input_non_empty("Pertanyaan Rahasia Verifikasi: ")
+            jawaban_rahasia = input_non_empty("Jawaban Rahasia Verifikasi: ")
 
             try:
                 item_id = insert_into_table(
@@ -138,6 +141,7 @@ def tambah_laporan_barang():
                         "kategori": kategori,
                         "lokasi": lokasi,
                         "pertanyaan_rahasia": pertanyaan_rahasia,
+                        "jawaban_rahasia": jawaban_rahasia,
                         "status": "Aktif",
                     },
                 )

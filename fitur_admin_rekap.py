@@ -1,18 +1,20 @@
 from mysql.connector import Error
-from db import get_connection, input_int, input_pilihan
+from db import get_connection, input_int, input_pilihan, require_petugas
 from fitur_barang import tampilkan_daftar_barang
 
 
 def hapus_data_barang():
     print("\n=== HAPUS DATA BARANG (FR-06) ===")
-    rows = tampilkan_daftar_barang()
-    if not rows:
-        return
-
-    item_id = input_int("\nMasukkan item_id barang yang ingin dihapus: ")
-
     try:
         with get_connection() as conn:
+            if not require_petugas(conn):
+                return
+
+            rows = tampilkan_daftar_barang()
+            if not rows:
+                return
+
+            item_id = input_int("\nMasukkan item_id barang yang ingin dihapus: ")
             with conn.cursor(dictionary=True) as cur:
                 cur.execute(
                     "SELECT item_id, kode_tiket, nama_barang FROM items WHERE item_id = %s",
