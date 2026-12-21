@@ -99,8 +99,14 @@ def insert_into_table(conn, table_name, known_values):
                 values.append(val)
             elif col.get("Null") == "NO" and col.get("Default") is None:
                 if enum_opts:
-                    print(f"Pilih {field}: {', '.join(enum_opts)}")
-                    val = input_pilihan(f"{field}: ", enum_opts)
+                    print(f"Pilih {field}:")
+                    for idx, opt in enumerate(enum_opts, start=1):
+                        print(f"  {idx}. {opt}")
+                    valid_nums = [str(i) for i in range(1, len(enum_opts) + 1)]
+                    chosen = input_pilihan(
+                        f"Pilih {field} (1-{len(enum_opts)}): ", valid_nums
+                    )
+                    val = enum_opts[int(chosen) - 1]
                 else:
                     val = input_non_empty(f"Masukkan {field} ({col.get('Type')}): ")
                 fields.append(field)
@@ -148,6 +154,22 @@ def generate_next_code(conn, table_name, column_name, prefix, width=3):
             if match:
                 max_num = max(max_num, int(match.group(1)))
     return f"{prefix}{max_num + 1:0{width}d}"
+
+
+def get_user_role(conn, user_id):
+    """Ambil nilai kolom role/peran user jika kolom tersebut ada di tabel users."""
+    with conn.cursor(dictionary=True) as cur:
+        cur.execute("SHOW COLUMNS FROM `users`")
+        col_names = {col["Field"].lower(): col["Field"] for col in cur.fetchall()}
+        role_col = col_names.get("role") or col_names.get("peran")
+        if not role_col:
+            return None
+        cur.execute(
+            f"SELECT `{role_col}` FROM `users` WHERE `user_id` = %s",
+            (user_id,),
+        )
+        row = cur.fetchone()
+        return row.get(role_col) if row else None
 
 
 def resolve_user(conn, identifier, allow_user_id=False, offer_register=True):

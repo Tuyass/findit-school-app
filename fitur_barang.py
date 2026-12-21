@@ -3,6 +3,7 @@ from db import (
     generate_next_code,
     get_connection,
     get_enum_options,
+    get_user_role,
     input_non_empty,
     input_pilihan,
     insert_into_table,
@@ -100,10 +101,28 @@ def tambah_laporan_barang():
             kode_tiket = generate_next_code(conn, "items", "kode_tiket", "TKT-")
             print(f"Kode Tiket (Otomatis): {kode_tiket}")
 
-            tipe_laporan = input_pilihan("Tipe Laporan (1. Hilang / 2. Temuan): ", ["1", "2"])
-            tipe_text = "Hilang" if tipe_laporan == "1" else "Temuan"
-            nama_barang = input_non_empty("Nama Barang: ")
-            kategori = pilih_kategori(conn)
+            user_role = get_user_role(conn, user["user_id"])
+            role_lower = str(user_role or "").strip().lower()
+
+            if "penemu" in role_lower or "temu" in role_lower:
+                tipe_text = "Temuan"
+                print(f"Tipe Laporan (Otomatis dari role '{user_role}'): Temuan")
+            elif "pelapor" in role_lower or "hilang" in role_lower:
+                tipe_text = "Hilang"
+                print(f"Tipe Laporan (Otomatis dari role '{user_role}'): Hilang")
+            else:
+                tipe_laporan = input_pilihan(
+                    "Tipe Laporan (1. Hilang / 2. Temuan): ", ["1", "2"]
+                )
+                tipe_text = "Hilang" if tipe_laporan == "1" else "Temuan"
+
+            if tipe_text == "Temuan":
+                kategori = pilih_kategori(conn)
+                nama_barang = input_non_empty("Nama Barang: ")
+            else:
+                nama_barang = input_non_empty("Nama Barang: ")
+                kategori = pilih_kategori(conn)
+
             lokasi = input_non_empty("Lokasi: ")
             pertanyaan_rahasia = input_non_empty("Pertanyaan Rahasia Verifikasi: ")
 
