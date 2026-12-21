@@ -137,21 +137,25 @@ def insert_into_table(conn, table_name, known_values, excluded_enum_options=None
         return cur.lastrowid
 
 
-def _register_user_with_conn(conn, nim_nip):
+def _register_user_with_conn(conn, nim_nip, default_peran=None):
     nama_lengkap = input_non_empty("Nama Lengkap User Baru: ")
+    known_values = {
+        "nim_nip": nim_nip,
+        "nama_lengkap": nama_lengkap,
+    }
+    if default_peran:
+        known_values["peran"] = default_peran
     new_id = insert_into_table(
         conn,
         "users",
-        {
-            "nim_nip": nim_nip,
-            "nama_lengkap": nama_lengkap,
-        },
+        known_values,
         excluded_enum_options={"peran": ["Petugas"]},
     )
     return {
         "user_id": new_id,
         "nim_nip": nim_nip,
         "nama_lengkap": nama_lengkap,
+        "baru_didaftar": True,
     }
 
 
@@ -211,7 +215,9 @@ def require_petugas(conn):
     return user
 
 
-def resolve_user(conn, identifier, allow_user_id=False, offer_register=True):
+def resolve_user(
+    conn, identifier, allow_user_id=False, offer_register=True, default_peran=None
+):
     """Cari user berdasarkan nim_nip (atau user_id jika diizinkan); tawarkan registrasi bila belum ada."""
     with conn.cursor(dictionary=True) as cur:
         cur.execute(
@@ -240,7 +246,7 @@ def resolve_user(conn, identifier, allow_user_id=False, offer_register=True):
     if daftar != "y":
         return None
 
-    new_user = _register_user_with_conn(conn, identifier)
+    new_user = _register_user_with_conn(conn, identifier, default_peran=default_peran)
     conn.commit()
     print(f"User baru '{new_user['nama_lengkap']}' (NIM/NIP: {identifier}) berhasil didaftarkan.")
     return new_user
@@ -250,6 +256,8 @@ def tampilkan_daftar_user():
     print("\n=== DAFTAR USER TERDAFTAR ===")
     try:
         with get_connection() as conn:
+            if not require_petugas(conn):
+                return []
             with conn.cursor(dictionary=True) as cur:
                 cur.execute("SELECT user_id, nim_nip, nama_lengkap FROM users ORDER BY user_id ASC")
                 rows = cur.fetchall()

@@ -155,7 +155,7 @@ Mencatat laporan barang `Hilang` atau `Temuan` dengan kode tiket otomatis (`TKT-
 ![Tambah Laporan Barang - Berhasil Disimpan](screenshots/02b-tambah-laporan-selesai.png)
 
 ### 3. Ajukan Klaim Barang (FR-05 & FR-07)
-Menampilkan daftar barang bertipe **`Temuan`** yang masih aktif (`deleted_at IS NULL`), memvalidasi `item_id` (menolak barang bertipe `Hilang` maupun barang yang sudah berstatus `Selesai`/terhapus), mencari pengklaim berdasarkan **`NIM/NIP`** dengan konfirmasi `y/n`, menolak klaim atas laporan milik sendiri (`pelapor_id == pengklaim_id`), dan mencegah klaim ganda yang masih berstatus `Menunggu` atau `Disetujui`. Kode klaim dibuat otomatis (`KLM-XXX`) dengan retry otomatis jika terjadi duplikasi, lalu status barang berubah menjadi `Diklaim`.
+Menampilkan daftar barang bertipe **`Temuan`** yang masih aktif dan dapat diklaim (`deleted_at IS NULL` dan berstatus `Aktif` atau `Diklaim`), memvalidasi `item_id` (menolak barang bertipe `Hilang` maupun barang yang sudah `Selesai`/terhapus), mencari pengklaim berdasarkan **`NIM/NIP`** (dengan konfirmasi `y/n` untuk user lama, serta peran otomatis `Pelapor` bila mendaftar saat klaim), menolak klaim atas laporan milik sendiri (`pelapor_id == pengklaim_id`), dan mencegah klaim ganda yang masih berstatus `Menunggu` atau `Disetujui`. Kode klaim dibuat otomatis (`KLM-XXX`) dengan transaksi aman (`SELECT ... FOR UPDATE`) dan retry otomatis jika terjadi duplikasi, lalu status barang berubah menjadi `Diklaim`.
 
 *Tampilan daftar barang saat memulai pengajuan klaim:*
 
@@ -166,12 +166,12 @@ Menampilkan daftar barang bertipe **`Temuan`** yang masih aktif (`deleted_at IS 
 ![Ajukan Klaim Barang - Input dan Konfirmasi](screenshots/03b-ajukan-klaim-input.png)
 
 ### 4. Lihat Daftar Klaim (FR-08)
-Menampilkan seluruh klaim yang masuk untuk barang aktif (`deleted_at IS NULL`) beserta barang terkait, nama pengklaim, status klaim, pertanyaan rahasia, dan jawaban pengklaim (tanpa menampilkan `jawaban_rahasia` asli).
+**Khusus peran `Petugas`** (diverifikasi melalui NIM/NIP pada `require_petugas`). Menampilkan seluruh klaim yang masuk untuk barang aktif (`deleted_at IS NULL`) beserta barang terkait, nama pengklaim, status klaim, dan pertanyaan rahasia (tanpa menampilkan jawaban pengklaim maupun `jawaban_rahasia` asli).
 
 ![Lihat Daftar Klaim](screenshots/04-daftar-klaim.png)
 
 ### 5. Verifikasi Klaim Petugas (FR-05 & FR-09)
-**Khusus peran `Petugas`** (diverifikasi melalui NIM/NIP pada `require_petugas`). Petugas meninjau klaim berstatus `Menunggu` sambil membandingkan **Jawaban Pengklaim** dengan **`jawaban_rahasia` asli**, lalu memilih keputusan **`1. Disetujui`** atau **`2. Ditolak`**. Sebelum pembaruan, sistem mengunci baris `items` dan `claims` (`SELECT ... FOR UPDATE`) serta mengecek ulang status `'Menunggu'`. Jika disetujui, status barang menjadi `Selesai` dan klaim lain untuk barang yang sama otomatis ditolak.
+**Khusus peran `Petugas`** (diverifikasi melalui NIM/NIP pada `require_petugas`). Petugas meninjau klaim berstatus `Menunggu` sambil membandingkan **Jawaban Pengklaim** dengan **`jawaban_rahasia` asli** (keduanya hanya ditampilkan setelah akses `Petugas` terverifikasi), lalu memilih keputusan **`1. Disetujui`** atau **`2. Ditolak`**. Sebelum pembaruan, sistem mengunci baris `items` dan `claims` (`SELECT ... FOR UPDATE`) serta mengecek ulang status `'Menunggu'`. Jika disetujui, status barang menjadi `Selesai` dan klaim lain untuk barang yang sama otomatis ditolak.
 
 *Daftar klaim yang ditampilkan saat verifikasi:*
 
@@ -192,7 +192,7 @@ Menampilkan rekapitulasi jumlah barang aktif (`deleted_at IS NULL`) per kategori
 ![Laporan Statistik per Kategori](screenshots/07-statistik-per-kategori.png)
 
 ### 8. Lihat Daftar User
-Menampilkan seluruh pengguna terdaftar (`user_id`, `nim_nip`, `nama_lengkap`) diurutkan berdasarkan `user_id`.
+**Khusus peran `Petugas`** (diverifikasi melalui NIM/NIP pada `require_petugas`). Menampilkan seluruh pengguna terdaftar (`user_id`, `nim_nip`, `nama_lengkap`) diurutkan berdasarkan `user_id`.
 
 ![Lihat Daftar User](screenshots/08-daftar-user.png)
 

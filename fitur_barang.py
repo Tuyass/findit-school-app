@@ -39,7 +39,7 @@ def pilih_kategori(conn):
     return terpilih
 
 
-def tampilkan_daftar_barang(hanya_tipe=None):
+def tampilkan_daftar_barang(hanya_tipe=None, hanya_bisa_diklaim=False):
     judul = (
         f"DAFTAR BARANG {str(hanya_tipe).upper()}"
         if hanya_tipe
@@ -51,6 +51,8 @@ def tampilkan_daftar_barang(hanya_tipe=None):
     if hanya_tipe:
         conditions.append("i.tipe_laporan = %s")
         params.append(hanya_tipe)
+    if hanya_bisa_diklaim:
+        conditions.append("i.status IN ('Aktif', 'Diklaim')")
     where_clause = "WHERE " + " AND ".join(conditions)
     sql = f"""
         SELECT
@@ -77,11 +79,14 @@ def tampilkan_daftar_barang(hanya_tipe=None):
         return []
 
     if not rows:
-        pesan_kosong = (
-            f"Belum ada data barang bertipe {hanya_tipe}."
-            if hanya_tipe
-            else "Belum ada data barang."
-        )
+        if hanya_bisa_diklaim and hanya_tipe:
+            pesan_kosong = f"Belum ada barang bertipe {hanya_tipe} yang dapat diklaim."
+        elif hanya_bisa_diklaim:
+            pesan_kosong = "Belum ada barang yang dapat diklaim."
+        elif hanya_tipe:
+            pesan_kosong = f"Belum ada data barang bertipe {hanya_tipe}."
+        else:
+            pesan_kosong = "Belum ada data barang."
         print(pesan_kosong)
         return []
 
